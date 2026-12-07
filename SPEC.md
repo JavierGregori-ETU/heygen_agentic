@@ -34,13 +34,13 @@ working HeyGen simulation" — internal first, then with real customers.
 | Area | Decision |
 |---|---|
 | Audience | Customers testing authoring; internal first |
-| Learner side | Existing Streamlit learner flow (INTRO → QUEUE → SIMULATION → RESULTS), loads a simulation by `?sim=` |
+| Learner side | Existing Streamlit learner flow (INTRO → SIMULATION → RESULTS; no session queue, HeyGen no longer caps concurrent sessions), loads a simulation by `?sim=` |
 | Storage | JSON files under `data/` (prototype; production DB later) |
 | Interface | One service layer → MCP (primary) + REST |
 | Content | Server runs the existing `SimulationBuilder` Bedrock prompts; caller may override any field |
 | Granularity | `generate_simulation` returns a complete draft; `regenerate` redoes one part |
 | Lifecycle | draft (preview link) → `publish_simulation` (share link) → `archive_simulation`. Published sims stay editable, no versioning; each result stores a snapshot of the sim |
-| Authoring know-how | MCP server `instructions` + `author_simulation` prompt; Claude skill is a thin wrapper |
+| Authoring know-how | MCP server `instructions` + `author_simulation` prompt; Claude skill is a thin wrapper. The AI confirms a summary with the author before calling `generate_simulation` |
 | Clients | Claude Desktop / claude.ai, ChatGPT developer mode |
 | Hosting | Laptop + tunnel, then a single EC2 box |
 | Auth | Secret customer key in the connector URL (`/mcp/<key>`); REST uses `Authorization: Bearer <key>` |

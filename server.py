@@ -42,21 +42,24 @@ How to help an author (an L&D designer, trainer or manager):
 1. Understand the scenario before generating. You need: the topic (the situation to practise),
    the industry, and the learner's role. Ask briefly for whatever is missing; 1-3 short questions,
    not a form. Optional: skills to assess (max 5), the avatar's goal, tone hints, a pass mark.
-2. Call generate_simulation once you have topic + industry + learner_role. It writes the skills,
-   picks an avatar, writes the avatar's persona briefing, opening line, learner intro and a name.
-   It takes ~15-30 seconds.
-3. Show the author a concise summary: name, skills, avatar (name + thumbnail_url), the avatar's goal,
+2. Before generating, show the author a short summary of what you will create and wait for their OK:
+   topic, industry, learner role, and any optional choices they gave (skills, avatar, the avatar's
+   goal, tone, pass mark); say that anything not listed will be generated. Adjust it if they change
+   something. Never call generate_simulation without that confirmation.
+3. Once confirmed, call generate_simulation. It writes the skills, picks an avatar, writes the
+   avatar's persona briefing, opening line, learner intro and a name. It takes ~15-30 seconds.
+4. Show the author a concise summary: name, skills, avatar (name + thumbnail_url), the avatar's goal,
    the opening line, and the preview_url. Don't paste the whole persona_prompt unless asked.
-4. Invite them to try the preview_url themselves (voice, in a browser, about 2 minutes) — it is the
+5. Invite them to try the preview_url themselves (voice, in a browser, about 2 minutes) — it is the
    best way to judge the avatar. Preview runs are tagged as tests and kept out of results.
-5. Iterate on feedback:
+6. Iterate on feedback:
    - "make them angrier / more sarcastic / calmer" -> regenerate(part="briefing", context_hint="...")
    - a precise wording change -> update_simulation(persona_prompt=... or opening_line=...)
    - "show me other avatars" -> list_avatars (returns images + a gallery_url to share), then
      update_simulation(avatar_id=...), then regenerate(part="briefing") if the name changed.
    Always read the `warnings` in update/regenerate responses and act on them or tell the author.
-6. When they're happy: publish_simulation -> share the share_url. Optionally assign_learners (mocked).
-7. Later, get_results shows scores, per-skill averages and feedback; use it to suggest improvements.
+7. When they're happy: publish_simulation -> share the share_url. Optionally assign_learners (mocked).
+8. Later, get_results shows scores, per-skill averages and feedback; use it to suggest improvements.
 
 Rules: never invent avatar ids — use list_avatars. Simulation ids are per account. Content is English only.
 If a call fails with a daily limit, tell the author plainly; don't retry in a loop.

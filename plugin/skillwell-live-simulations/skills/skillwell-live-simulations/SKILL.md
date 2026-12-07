@@ -14,7 +14,10 @@ adds the Claude-specific parts.
   connector: Settings → Connectors → Add custom connector, using the personal URL Skillwell gave them
   (`https://…/mcp/<key>`). Don't try to call the API another way.
 - If the author has just an idea, use the `author_simulation` prompt's flow: ask at most 1–3 short
-  questions (situation, industry, who the learner plays), then generate.
+  questions (situation, industry, who the learner plays).
+- Before calling `generate_simulation`, show a short summary of what you're about to create (topic,
+  industry, learner role, plus any skills, avatar, goal, tone or pass mark the author gave; everything
+  else will be generated) and wait for the author to confirm. Update the summary if they change anything.
 
 ## While authoring
 

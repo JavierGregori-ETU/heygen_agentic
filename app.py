@@ -1,7 +1,6 @@
 import base64
 import html
 import json
-import random
 import time
 import uuid
 
@@ -33,7 +32,7 @@ st.set_page_config(
 service = SimulationService()
 
 _ATTEMPT_KEYS = [
-    "session_token", "session_id", "queue", "start_time", "transcript", "analysis_results",
+    "session_token", "session_id", "start_time", "transcript", "analysis_results",
     "coaching_tip", "coaching_rating", "_last_coaching_transcript", "attempt_id", "result_saved",
 ]
 
@@ -587,50 +586,9 @@ def show_intro():
     with col2:
         if st.button("Start Simulation", width="stretch"):
             st.session_state.attempt_id = uuid.uuid4().hex[:16]
-            # HeyGen sessions are a limited resource — simulate that some
-            # learners land in a short queue before their session starts.
-            # Whether a queue shows up at all is random; when it does, the
-            # queue depth is 2-10 learners, but the wait is always capped
-            # at 60s regardless of depth so nobody waits a long time.
-            if random.random() < 0.5:
-                queue_size = random.randint(2, 10)
-                st.session_state.queue = {
-                    "initial_size": queue_size,
-                    "total_wait": min(60, queue_size * 6),
-                    "start_time": time.time(),
-                }
-                st.session_state.page = "QUEUE"
-            else:
-                st.session_state.page = "SIMULATION"
-                st.session_state.start_time = time.time()
+            st.session_state.page = "SIMULATION"
+            st.session_state.start_time = time.time()
             st.rerun()
-
-
-def show_queue():
-    sim = st.session_state.simulation
-    st.markdown(f"# {sim['simulation_name']}")
-    st.info("HeyGen avatar sessions are limited — you're in a short queue before your simulation starts.")
-    _queue_fragment()
-
-
-@st.fragment(run_every=1)
-def _queue_fragment():
-    q = st.session_state.queue
-    elapsed = time.time() - q["start_time"]
-    remaining = max(0, q["total_wait"] - elapsed)
-    position = round(q["initial_size"] * remaining / q["total_wait"]) if q["total_wait"] else 0
-
-    st.markdown("### You're in the queue")
-    st.metric("Learners ahead of you", max(0, position))
-    st.progress(1 - (remaining / q["total_wait"]) if q["total_wait"] else 1.0)
-    minutes, seconds = divmod(int(remaining), 60)
-    st.caption(f"Estimated wait: {minutes}:{seconds:02d}")
-
-    if remaining <= 0:
-        st.session_state.pop("queue", None)
-        st.session_state.page = "SIMULATION"
-        st.session_state.start_time = time.time()
-        st.rerun()
 
 
 @st.fragment(run_every=1)
@@ -898,8 +856,6 @@ def main():
     page = st.session_state.page
     if page == "INTRO":
         show_intro()
-    elif page == "QUEUE":
-        show_queue()
     elif page == "SIMULATION":
         show_simulation()
     elif page == "RESULTS":
