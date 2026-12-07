@@ -1,0 +1,17 @@
+{
+  "name": "skillwell-live-simulations",
+  "version": "0.1.0",
+  "description": "Create, preview, publish and review Skillwell live roleplay simulations: learners practise a conversation by voice with an AI avatar and get scored feedback. Connects to the Skillwell Live Simulations MCP server with your personal connector URL.",
+  "author": {
+    "name": "Skillwell"
+  },
+  "keywords": ["skillwell", "simulation", "roleplay", "training", "avatar", "heygen", "mcp"],
+  "userConfig": {
+    "connector_url": {
+      "type": "string",
+      "title": "Skillwell connector URL",
+      "description": "Your personal Skillwell connector URL, e.g. https://<host>/mcp/<key>. Ask Skillwell if you don't have one. Keep it private: it gives access to your account's simulations.",
+      "sensitive": true
+    }
+  }
+}

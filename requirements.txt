@@ -1,0 +1,10 @@
+streamlit
+requests
+boto3
+fastapi
+uvicorn[standard]
+mcp>=2.3,<3
+pillow
+# dev
+pytest
+httpx

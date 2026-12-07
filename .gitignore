@@ -1,0 +1,20 @@
+# Secrets — never commit HeyGen/AWS credentials or any env config
+.streamlit/secrets.toml
+*.env
+.env
+.env.*
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# OS
+.DS_Store
+
+# Local AI tooling state (not part of the app)
+.claude/
+.nwave/
+
+# Prototype data (simulations, results, usage)
+data/

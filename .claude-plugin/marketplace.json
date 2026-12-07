@@ -1,0 +1,16 @@
+{
+  "name": "skillwell-agentic",
+  "owner": {
+    "name": "Skillwell"
+  },
+  "metadata": {
+    "description": "Skillwell prototype plugins"
+  },
+  "plugins": [
+    {
+      "name": "skillwell-live-simulations",
+      "source": "./plugin/skillwell-live-simulations",
+      "description": "Author Skillwell live (AI avatar) roleplay simulations from Claude."
+    }
+  ]
+}
