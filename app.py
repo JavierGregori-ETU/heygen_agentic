@@ -33,7 +33,7 @@ service = SimulationService()
 
 _ATTEMPT_KEYS = [
     "session_token", "session_id", "start_time", "transcript", "analysis_results",
-    "coaching_tip", "coaching_rating", "_last_coaching_transcript", "attempt_id", "result_saved",
+    "attempt_id", "result_saved",
 ]
 
 sim_id = st.query_params.get("sim")
@@ -115,24 +115,6 @@ def _dedent_html(s: str) -> str:
     literal HTML text instead of parsing it — this avoids that.
     """
     return "\n".join(line.strip() for line in s.strip().splitlines())
-
-
-_COACHING_STYLES = {
-    "good": {"dot": "🟢", "color": "#1e7e34", "bg": "#e6f4ea"},
-    "neutral": {"dot": "⚪", "color": "#555", "bg": "#f0f0f0"},
-    "poor": {"dot": "🔴", "color": "#b3261e", "bg": "#fdecea"},
-}
-
-
-def _render_coaching_tip(tip: str, rating: str) -> str:
-    style = _COACHING_STYLES.get(rating, _COACHING_STYLES["neutral"])
-    return _dedent_html(f"""
-    <div style="border-left:4px solid {style['color']};background:{style['bg']};
-                border-radius:6px;padding:10px 12px;">
-      <span style="font-size:13px;">{style['dot']}</span>
-      <span style="font-size:14px;color:#222;">{html.escape(tip)}</span>
-    </div>
-    """)
 
 
 _RATING_STYLES = {
@@ -607,58 +589,35 @@ def _mock_timer():
         st.rerun()
 
 
-@st.fragment(run_every=8)
-def _coaching_fragment():
-    sim = st.session_state.simulation
-    avatar_name = sim.get("avatar_name", "Avatar")
-
+def _preparation_notes_panel():
+    """The simulation's Preparation Notes, beside the avatar for the whole
+    conversation — same sections and labels as Simulate's run screen
+    (runConversation.xhtml, PLAT-16601)."""
+    notes = st.session_state.simulation.get("preparation_notes")
     with st.container(border=True):
-        st.markdown("#### 🧭 Coaching")
-        st.toggle("Live tips", value=True, key="coaching_enabled")
-        if not st.session_state.coaching_enabled:
+        st.markdown("### Preparation Notes")
+        if not notes:
+            st.caption("Preparation Notes are not available for this simulation.")
             return
-
-        session_id = st.session_state.get("session_id")
-        if session_id:
-            transcript = LiveAvatarClient().peek_transcript(session_id, avatar_name)
-        else:
-            # Mock/demo mode: the mock transcript is static, so simulate a live
-            # conversation by revealing one more line every ~20s (line 1 is
-            # pre-revealed at t=0, mirroring the avatar's opening line in live mode).
-            lines = build_mock_transcript(avatar_name).split("\n")
-            elapsed = time.time() - st.session_state.get("start_time", time.time())
-            n = min(len(lines), 1 + int(elapsed // 20))
-            transcript = "\n".join(lines[:n])
-
-        if transcript is None:
-            # peek failed — keep showing the last known tip, don't error out
-            if st.session_state.get("coaching_tip"):
-                st.markdown(
-                    _render_coaching_tip(
-                        st.session_state.coaching_tip, st.session_state.get("coaching_rating", "neutral")
-                    ),
-                    unsafe_allow_html=True,
-                )
-            return
-
-        if transcript != st.session_state.get("_last_coaching_transcript"):
-            st.session_state._last_coaching_transcript = transcript
-            result = BedrockAnalyzer().get_coaching_tip(transcript, avatar_name, sim.get("skills"))
-            if result.get("tip"):
-                st.session_state.coaching_tip = result["tip"]
-                st.session_state.coaching_rating = result.get("rating", "neutral")
-
-        if st.session_state.get("coaching_tip"):
-            st.markdown(
-                _render_coaching_tip(
-                    st.session_state.coaching_tip, st.session_state.get("coaching_rating", "neutral")
-                ),
-                unsafe_allow_html=True,
-            )
+        esc = html.escape
+        objectives = "".join(f"<li>{esc(o)}</li>" for o in notes.get("objectives", []))
+        key_facts = "".join(f"<li>{esc(f)}</li>" for f in notes.get("key_facts", []))
+        st.markdown(
+            _dedent_html(f"""
+            <h4 style="margin:0 0 10px;">{esc(notes.get("title", ""))}</h4>
+            <p><strong>Your Role:</strong> {esc(notes.get("role", ""))}</p>
+            <p><strong>Situation:</strong> {esc(notes.get("situation", ""))}</p>
+            <h5 style="margin:16px 0 4px;">Your Objectives:</h5>
+            <ul>{objectives}</ul>
+            <h5 style="margin:16px 0 4px;">Key Facts:</h5>
+            <ul>{key_facts}</ul>
+            """),
+            unsafe_allow_html=True,
+        )
 
 
 def show_simulation():
-    st.markdown("## Live Simulation")
+    st.markdown("## Conversational Simulation")
     sim = st.session_state.simulation
 
     # ── Bootstrap session once ───────────────────────────────────────────────
@@ -680,7 +639,9 @@ def show_simulation():
                     context_id = service.ensure_heygen_context(sim, client)
 
                     # Step 2: create session token for the chosen avatar.
-                    result = client.create_session_token(context_id, avatar_id=sim.get("avatar_id"))
+                    result = client.create_session_token(
+                        context_id, avatar_id=sim.get("avatar_id"), language=sim.get("language", "en")
+                    )
                     st.session_state.session_token = result["session_token"]
                     st.session_state.session_id = result["session_id"]
 
@@ -697,7 +658,7 @@ def show_simulation():
             "**Demo mode** — HeyGen API key not configured or session failed. "
             "Add `[heygen]` credentials to `.streamlit/secrets.toml` to enable the live avatar."
         )
-        col1, col2 = st.columns([3, 1])
+        col1, col2 = st.columns([2, 1])
         with col1:
             st.markdown(
                 f"""
@@ -713,7 +674,7 @@ def show_simulation():
             )
         with col2:
             _mock_timer()
-            _coaching_fragment()
+            _preparation_notes_panel()
 
         if st.button("End Demo Simulation"):
             st.session_state.transcript = build_mock_transcript(sim["avatar_name"])
@@ -722,7 +683,7 @@ def show_simulation():
 
     else:
         # ── Live HeyGen WebRTC session ────────────────────────────────────────
-        col1, col2 = st.columns([3, 1])
+        col1, col2 = st.columns([2, 1])
         with col1:
             components.html(
                 build_heygen_html(
@@ -732,7 +693,7 @@ def show_simulation():
                 scrolling=False,
             )
         with col2:
-            _coaching_fragment()
+            _preparation_notes_panel()
 
         st.markdown("---")
         st.caption(
@@ -789,6 +750,7 @@ def show_results():
                 skills=sim.get("skills"),
                 persona_name=sim.get("avatar_name", "the character"),
                 situation=sim.get("topic", ""),
+                language=sim.get("language", "en"),
             )
 
     results = st.session_state.analysis_results

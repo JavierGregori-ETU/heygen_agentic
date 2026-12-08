@@ -49,6 +49,23 @@ BACKGROUNDS = [
 ]
 
 
+# Languages HeyGen LiveAvatar accepts for avatar_persona.language (GET /v1/languages,
+# minus "multi"). The avatar speaks, and is briefed to speak, the simulation's language.
+LANGUAGES = {
+    "en": "English", "ar": "Arabic", "bn": "Bengali", "bg": "Bulgarian", "zh": "Chinese",
+    "hr": "Croatian", "cs": "Czech", "da": "Danish", "nl": "Dutch", "fi": "Finnish",
+    "fr": "French", "de": "German", "el": "Greek", "hi": "Hindi", "hu": "Hungarian",
+    "id": "Indonesian", "it": "Italian", "ja": "Japanese", "ko": "Korean", "ms": "Malay",
+    "mt": "Maltese", "no": "Norwegian", "pl": "Polish", "pt": "Portuguese", "ro": "Romanian",
+    "ru": "Russian", "sk": "Slovak", "es": "Spanish", "sv": "Swedish", "tl": "Tagalog",
+    "ta": "Tamil", "tr": "Turkish", "uk": "Ukrainian", "vi": "Vietnamese",
+}
+
+
+def language_name(code: str | None) -> str:
+    return LANGUAGES.get(code or "en", "English")
+
+
 def get_avatar(avatar_id: str) -> dict | None:
     return next((a for a in AVATAR_LIBRARY if a["id"] == avatar_id), None)
 

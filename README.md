@@ -1,6 +1,6 @@
 # heygen_agentic
 
-Author Skillwell live (HeyGen avatar) roleplay simulations **from any AI assistant**.
+Author Skillwell Conversational Simulations (HeyGen avatar roleplays) **from any AI assistant**.
 A copy of `heygen_POC` with the authoring screens removed. Authoring now happens
 through an MCP server (plus a REST twin), and the Streamlit app only plays simulations.
 See `SPEC.md` for the decisions behind it.
@@ -18,7 +18,7 @@ pip install -r requirements.txt
 aws sso login                                  # Bedrock uses the default AWS credential chain
 uvicorn server:app --port 8000                 # MCP + REST + gallery
 streamlit run app.py --server.port 8501        # learner app
-pytest -q                                      # 32 tests, no external calls
+pytest -q                                      # no external calls
 ```
 
 `.streamlit/secrets.toml` (gitignored) holds everything:
@@ -57,12 +57,93 @@ cloudflared tunnel --url http://localhost:8501   # → learner_app_url (https al
 Restart both processes after changing `secrets.toml`.
 
 - **Claude (claude.ai / Desktop):** Settings → Connectors → Add custom connector → paste the URL.
-  Optionally upload `plugin/skillwell-live-simulations/skills/skillwell-live-simulations/` as a skill (zip the folder).
+  Optionally upload `plugin/skillwell-conversational-simulations/skills/skillwell-conversational-simulations/` as a skill (zip the folder).
 - **ChatGPT:** enable Developer mode (Settings → Apps & Connectors → Advanced), then create a connector with the URL and no auth. Menu names change often; look for "custom connector".
-- **Claude Code:** `claude plugin marketplace add <this repo>` then `claude plugin install skillwell-live-simulations@skillwell-agentic` (asks for the connector URL). See `plugin/skillwell-live-simulations/README.md`.
+- **Claude Code:** `claude plugin marketplace add <this repo>` then `claude plugin install skillwell-conversational-simulations@skillwell-agentic` (asks for the connector URL). See `plugin/skillwell-conversational-simulations/README.md`.
 - **REST:** `curl -H "Authorization: Bearer <key>" <public_api_url>/api/v1/simulations` (OpenAPI at `/docs`)
 
 The avatar gallery is at `<public_api_url>/gallery`.
+
+## Production deployment
+
+The target is a single EC2 server running both processes, as in `SPEC.md`. The code needs no changes:
+only where the credentials and settings come from.
+
+### 1. Bedrock access with an IAM role, not an AWS key
+
+boto3 uses the default AWS credential chain, so on EC2 it picks up the instance role by itself. Don't put
+an access key in `secrets.toml` or in environment variables on the server. Keep keys and `aws sso login` for
+laptops.
+
+Attach an instance profile whose role allows only Bedrock calls to the model in use. The code calls the
+global cross-region inference profile `global.anthropic.claude-haiku-4-5-20251001-v1:0`
+(`simulation_builder.py`, `analysis.py`), so the policy must cover both the inference profile and the
+model it routes to:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "InvokeHaikuForSimulations",
+      "Effect": "Allow",
+      "Action": "bedrock:InvokeModel",
+      "Resource": [
+        "arn:aws:bedrock:<region>:<account-id>:inference-profile/global.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
+        "arn:aws:bedrock:::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+      ]
+    }
+  ]
+}
+```
+
+`<region>` is `[aws] region_name`. Model access for Claude Haiku 4.5 must also be enabled in the account. If
+calls fail with `AccessDeniedException`, check AWS's current documentation on IAM for global cross-region
+inference for the exact resource ARNs it needs. Changing the model ID in code means updating
+this policy too.
+
+### 2. Secrets
+
+Both processes read one TOML file (the format under "Run locally"). Its path can be set with
+`HEYGEN_AGENTIC_SECRETS`. On the server:
+
+- Keep the file's contents (HeyGen key, customer keys) in AWS Secrets Manager or SSM Parameter Store, not
+  in the repo or the AMI. Let the same instance role read that one secret.
+- At boot, write it to a file outside the repo, readable only by the service user (`chmod 600`), and point
+  `HEYGEN_AGENTIC_SECRETS` at it.
+- Set `[server] public_api_url` and `learner_app_url` to the production https URLs.
+- To rotate a customer key, update the secret and restart both processes. Customers then reconfigure their
+  connector (Claude Code: `claude plugin configure skillwell-conversational-simulations@skillwell-agentic`).
+
+### 3. Data
+
+Simulations, results and usage counters are JSON files. Set `HEYGEN_AGENTIC_DATA` to a directory on a
+persistent EBS volume, back it up (EBS snapshots), and run exactly one instance: the files and their locks
+are local to the machine.
+
+### 4. HTTPS and processes
+
+- Put both apps behind HTTPS (an ALB with an ACM certificate, or Caddy/nginx on the server).
+  claude.ai and ChatGPT only connect to https URLs, and browsers only give the learner app the microphone
+  over https. The proxy must pass WebSockets for Streamlit.
+- Run `uvicorn server:app --port 8000` and `streamlit run app.py --server.port 8501` as services
+  (for example systemd) that restart on failure, with the two environment variables above.
+- Only the proxy should be reachable from the internet; keep ports 8000 and 8501 closed in the security group.
+
+### 5. Cost and monitoring
+
+- Every Bedrock call is billed to Skillwell's AWS account. The `[limits]` caps apply per customer per day,
+  so total spend grows with the number of customers. Set an AWS Budgets alert on Bedrock and size the caps
+  to match.
+- If Bedrock fails during scoring, the learner sees "Scoring failed, so this attempt wasn't saved." and the
+  attempt is lost. The app doesn't log this yet. Add a log line there (`app.py`, where results are recorded)
+  before relying on a log-based alarm such as a CloudWatch Logs metric filter.
+
+### 6. Moving customers from the tunnel
+
+Connector URLs keep the same shape, `<public_api_url>/mcp/<key>`; only the host changes. Send each customer
+their new URL and have them update the connector in Claude or ChatGPT, or reconfigure the plugin.
 
 ## How it fits together
 
@@ -79,7 +160,7 @@ The avatar gallery is at `<public_api_url>/gallery`.
 ## Known limits (prototype)
 
 - JSON storage on one machine; one process each. Production would use the real DB.
-- A key in the URL is the only auth. Treat connector URLs as secrets and rotate by editing `secrets.toml`.
+- A key in the URL is the only auth. Treat connector URLs as secrets and rotate them by editing the secrets file (see "Production deployment").
 - The HeyGen session-end redirect reloads the page, so the attempt state needed for results
   is carried in the URL (`sid`).
 - Fragility notes inherited from heygen_POC still apply: the HeyGen SDK is unpinned on esm.sh,

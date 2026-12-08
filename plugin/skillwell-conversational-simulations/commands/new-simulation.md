@@ -1,9 +1,9 @@
 ---
-description: Create a new Skillwell live roleplay simulation from an idea
+description: Create a new Skillwell Conversational Simulation from an idea
 argument-hint: "[what learners should practise]"
 ---
 
-Create a Skillwell live roleplay simulation with the author, using the skillwell-live-simulations skill and the Skillwell MCP tools.
+Create a Skillwell Conversational Simulation with the author, using the skillwell-conversational-simulations skill and the Skillwell MCP tools.
 
 The author's idea: $ARGUMENTS
 

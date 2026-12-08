@@ -18,18 +18,24 @@ class FakeBuilder:
     """Stands in for SimulationBuilder (Bedrock). Records calls."""
 
     calls: list[str] = []
+    languages: list[str] = []
     fail_briefing = False
+    fail_notes = False
 
-    def suggest_skills(self, topic, industry, learner_role):
+    def suggest_skills(self, topic, industry, learner_role, language="en"):
         self.calls.append("skills")
+        self.languages.append(language)
         return ["Empathy", "De-escalation"]
 
     def suggest_avatar(self, topic, industry, learner_role, avatars):
         self.calls.append("avatar")
         return "09919247-f4b2-45d8-a75e-86fc2fceaebf"  # Katya
 
-    def generate_avatar_briefing(self, topic, industry, learner_role, skills, avatar_name, context_hint="", goal_hint=""):
+    def generate_avatar_briefing(
+        self, topic, industry, learner_role, skills, avatar_name, context_hint="", goal_hint="", language="en"
+    ):
         self.calls.append("briefing")
+        self.languages.append(language)
         if FakeBuilder.fail_briefing:
             return None
         return {
@@ -38,12 +44,27 @@ class FakeBuilder:
             "avatar_goal": goal_hint or "Wants to feel heard.",
         }
 
-    def generate_learner_overview(self, topic, industry, learner_role, skills, avatar_name):
+    def generate_learner_overview(self, topic, industry, learner_role, skills, avatar_name, language="en"):
         self.calls.append("overview")
+        self.languages.append(language)
         return f"You are a {learner_role}. {avatar_name} is upset."
 
-    def suggest_simulation_name(self, topic, skills):
+    def generate_preparation_notes(self, topic, industry, learner_role, skills, avatar_name, persona_prompt, language="en"):
+        self.calls.append("preparation_notes")
+        self.languages.append(language)
+        if FakeBuilder.fail_notes:
+            return None
+        return {
+            "title": f"Conversation with {avatar_name}",
+            "role": learner_role,
+            "situation": topic,
+            "objectives": ["Calm the guest"],
+            "key_facts": ["Room 214 was double-booked"],
+        }
+
+    def suggest_simulation_name(self, topic, skills, language="en"):
         self.calls.append("name")
+        self.languages.append(language)
         return "Calming an angry guest"
 
 
@@ -71,7 +92,9 @@ def settings(tmp_path):
 @pytest.fixture
 def service(settings):
     FakeBuilder.calls = []
+    FakeBuilder.languages = []
     FakeBuilder.fail_briefing = False
+    FakeBuilder.fail_notes = False
     return SimulationService(store=Store(settings.data_dir), settings=settings, builder_factory=FakeBuilder)
 
 

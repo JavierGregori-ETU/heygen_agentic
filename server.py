@@ -35,39 +35,53 @@ service = SimulationService(settings=settings)
 # ─────────────────────────────────────────────────────────────────────────────
 
 INSTRUCTIONS = """\
-Skillwell Live Simulations: create roleplay training simulations where a learner talks, by voice, to a
+Skillwell Conversational Simulations: create roleplay training simulations where a learner talks, by voice, to a
 lifelike AI avatar (HeyGen) and then gets scored feedback on the soft skills you choose.
 
 How to help an author (an L&D designer, trainer or manager):
 1. Understand the scenario before generating. You need: the topic (the situation to practise),
    the industry, and the learner's role. Ask briefly for whatever is missing; 1-3 short questions,
-   not a form. Optional: skills to assess (max 5), the avatar's goal, tone hints, a pass mark.
+   not a form. Optional: skills to assess (max 5), the avatar's goal, tone hints, a pass mark, and the
+   language learners practise in (default English).
 2. Before generating, show the author a short summary of what you will create and wait for their OK:
    topic, industry, learner role, and any optional choices they gave (skills, avatar, the avatar's
-   goal, tone, pass mark); say that anything not listed will be generated. Adjust it if they change
+   goal, tone, pass mark, language); say that anything not listed will be generated. Adjust it if they change
    something. Never call generate_simulation without that confirmation.
 3. Once confirmed, call generate_simulation. It writes the skills, picks an avatar, writes the
-   avatar's persona briefing, opening line, learner intro and a name. It takes ~15-30 seconds.
+   avatar's persona briefing, opening line, learner intro, preparation notes and a name. It takes ~15-30 seconds.
 4. Show the author a concise summary: name, skills, avatar (name + thumbnail_url), the avatar's goal,
-   the opening line, and the preview_url. Don't paste the whole persona_prompt unless asked.
+   the opening line, the preparation notes, and the preview_url. Don't paste the whole persona_prompt unless asked.
+   Preparation notes are what the learner reads beside the avatar during the conversation: a title, their
+   role, the situation, objectives and key facts. The avatar is told the key facts too, so it stays
+   consistent with them. If preparation_notes is null, call regenerate(part="preparation_notes").
 5. Invite them to try the preview_url themselves (voice, in a browser, about 2 minutes) — it is the
    best way to judge the avatar. Preview runs are tagged as tests and kept out of results.
 6. Iterate on feedback:
    - "make them angrier / more sarcastic / calmer" -> regenerate(part="briefing", context_hint="...")
    - a precise wording change -> update_simulation(persona_prompt=... or opening_line=...)
+   - changes to the notes ("add a fact about the bonus", "fewer objectives") -> update_simulation with the
+     whole preparation_notes object, or regenerate(part="preparation_notes") to start again
    - "show me other avatars" -> list_avatars (returns images + a gallery_url to share), then
      update_simulation(avatar_id=...), then regenerate(part="briefing") if the name changed.
    Always read the `warnings` in update/regenerate responses and act on them or tell the author.
 7. When they're happy: publish_simulation -> share the share_url. Optionally assign_learners (mocked).
 8. Later, get_results shows scores, per-skill averages and feedback; use it to suggest improvements.
 
-Rules: never invent avatar ids — use list_avatars. Simulation ids are per account. Content is English only.
+Languages: pass language (an ISO code such as "ja", "es", "de") to generate_simulation for a non-English
+simulation. The avatar then speaks only that language, and the opening line, learner intro, simulation name,
+generated skill names, preparation notes and scoring feedback are written in it. The persona_prompt and avatar_goal
+stay in English for the author. You can describe the scenario in English. Skill names you pass in are kept as
+given, so translate them yourself if learners should see them in the target language. The learner app's
+buttons stay in English. To switch an existing simulation's language, call update_simulation(language=...) and
+then act on its warnings (regenerate briefing, overview and name; regenerate or translate the skills).
+
+Rules: never invent avatar ids — use list_avatars. Simulation ids are per account.
 If a call fails with a daily limit, tell the author plainly; don't retry in a loop.
 """
 
 mcp = MCPServer(
-    name="skillwell-live-simulations",
-    title="Skillwell Live Simulations",
+    name="skillwell-conversational-simulations",
+    title="Skillwell Conversational Simulations",
     instructions=INSTRUCTIONS,
     version="0.1.0",
 )
@@ -134,11 +148,13 @@ def generate_simulation(
     goal_hint: str = "",
     pass_threshold: int | None = None,
     simulation_name: str | None = None,
+    language: str = "en",
 ) -> str:
     """Create a complete draft simulation. Required: topic (the situation, e.g. 'angry hotel guest whose
     room isn't ready'), industry, learner_role (who the learner plays). Anything optional you leave out is
     generated. context_hint steers the avatar's behaviour ('very impatient'); goal_hint pins what the avatar
-    wants ('a refund and to feel heard'); pass_threshold (0-100) enables pass/fail. Returns the draft
+    wants ('a refund and to feel heard'); pass_threshold (0-100) enables pass/fail. language is the ISO code
+    the learner practises in (default "en"; e.g. "ja", "es", "fr", "de", "zh", "ko", "pt"). Returns the draft
     including preview_url. Takes ~15-30s."""
     customer = _customer_from_ctx(ctx)
     return _call(
@@ -155,6 +171,7 @@ def generate_simulation(
         goal_hint=goal_hint,
         pass_threshold=pass_threshold,
         simulation_name=simulation_name,
+        language=language,
     )
 
 
@@ -162,7 +179,8 @@ def generate_simulation(
 def regenerate(
     ctx: Context, simulation_id: str, part: str, context_hint: str | None = None, goal_hint: str | None = None
 ) -> str:
-    """Regenerate one part of a simulation with AI: part is one of skills, avatar, briefing, overview, name.
+    """Regenerate one part of a simulation with AI: part is one of skills, avatar, briefing, overview, name,
+    preparation_notes.
     For 'briefing', pass context_hint (e.g. 'more sarcastic, interrupts a lot') and/or goal_hint to steer it.
     Returns the simulation plus warnings about other parts that may now be stale."""
     customer = _customer_from_ctx(ctx)
@@ -187,16 +205,21 @@ def update_simulation(
     learner_overview: str | None = None,
     pass_threshold: int | None = None,
     disable_pass_fail: bool = False,
+    language: str | None = None,
+    preparation_notes: dict | None = None,
 ) -> str:
     """Edit fields of a simulation directly (only the ones you pass change). Works on drafts and published
     simulations — changes reach the live link immediately. Use disable_pass_fail=true to turn pass/fail off.
-    Read the returned warnings: e.g. changing skills or avatar_name means the briefing should be regenerated."""
+    Read the returned warnings: e.g. changing skills or avatar_name means the briefing should be regenerated.
+    preparation_notes replaces the whole notes object: {"title", "role", "situation", "objectives": [...],
+    "key_facts": [...]}; every field is required, lists need at least one item (limits: title 120 characters,
+    role 256, situation 512, each objective or key fact 256)."""
     customer = _customer_from_ctx(ctx)
     fields = dict(
         simulation_name=simulation_name, topic=topic, industry=industry, learner_role=learner_role,
         skills=skills, avatar_id=avatar_id, avatar_name=avatar_name, background_id=background_id,
         persona_prompt=persona_prompt, opening_line=opening_line, avatar_goal=avatar_goal,
-        learner_overview=learner_overview,
+        learner_overview=learner_overview, language=language, preparation_notes=preparation_notes,
     )
     changes = {k: v for k, v in fields.items() if v is not None}
     if disable_pass_fail:
@@ -259,13 +282,13 @@ def archive_simulation(ctx: Context, simulation_id: str) -> str:
 
 @mcp.prompt(
     name="author_simulation",
-    title="Create a live roleplay simulation",
+    title="Create a Conversational Simulation",
     description="Guided flow to design, preview and publish a voice roleplay simulation with an AI avatar.",
 )
 def author_simulation(idea: str = "") -> str:
     opening = f'The author\'s idea: "{idea}".' if idea else "Start by asking what situation they want learners to practise."
     return (
-        "Help me create a Skillwell live roleplay simulation using the skillwell-live-simulations tools.\n"
+        "Help me create a Skillwell Conversational Simulation using the skillwell-conversational-simulations tools.\n"
         f"{opening}\n\n{INSTRUCTIONS}"
     )
 
@@ -290,7 +313,7 @@ async def lifespan(_app: FastAPI):
         yield
 
 
-api = FastAPI(title="Skillwell Live Simulations API", version="0.1.0", lifespan=lifespan)
+api = FastAPI(title="Skillwell Conversational Simulations API", version="0.1.0", lifespan=lifespan)
 
 
 @api.exception_handler(ServiceError)
@@ -318,6 +341,7 @@ class GenerateBody(BaseModel):
     goal_hint: str = ""
     pass_threshold: int | None = None
     simulation_name: str | None = None
+    language: str = "en"
 
 
 class RegenerateBody(BaseModel):
@@ -448,7 +472,7 @@ figure{{margin:0;background:var(--card);border:1px solid var(--line);border-radi
 img{{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:var(--line)}}
 figcaption{{padding:10px 12px}}.meta{{color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}}
 </style></head><body><main>
-<h1>Skillwell live simulation avatars</h1>
+<h1>Skillwell Conversational Simulation avatars</h1>
 <p>Tell your AI assistant which avatar you want by name or avatar_id. You'll meet them live through the draft's preview link.</p>
 <h2>Avatars</h2><div class="grid">{avatars}</div>
 <h2>Backgrounds</h2><p>Only visible for avatars marked "Background swap: yes".</p>

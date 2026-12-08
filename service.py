@@ -12,12 +12,12 @@ import re
 import secrets
 import uuid
 
-from catalog import AVATAR_LIBRARY, BACKGROUNDS, get_avatar, get_background
+from catalog import AVATAR_LIBRARY, BACKGROUNDS, LANGUAGES, get_avatar, get_background
 from config import Customer, Settings, get_settings
-from simulation_builder import SimulationBuilder
+from simulation_builder import SimulationBuilder, normalize_preparation_notes
 from store import LimitExceeded, Store, context_hash, context_name, now_iso
 
-REGENERATABLE_PARTS = ("skills", "avatar", "briefing", "overview", "name")
+REGENERATABLE_PARTS = ("skills", "avatar", "briefing", "overview", "name", "preparation_notes")
 
 # field -> (type check, description) for update_simulation
 EDITABLE_FIELDS = {
@@ -36,11 +36,27 @@ EDITABLE_FIELDS = {
     "context_hint": str,
     "goal_hint": str,
     "pass_threshold": (int, type(None)),
+    "language": str,
+    "preparation_notes": dict,
 }
 
 # Changing any of these makes the generated briefing / learner overview stale.
-_BRIEFING_INPUTS = {"topic", "industry", "learner_role", "skills", "avatar_name", "context_hint", "goal_hint"}
-_OVERVIEW_INPUTS = {"topic", "industry", "learner_role", "skills", "avatar_name"}
+_BRIEFING_INPUTS = {"topic", "industry", "learner_role", "skills", "avatar_name", "context_hint", "goal_hint", "language"}
+_OVERVIEW_INPUTS = {"topic", "industry", "learner_role", "skills", "avatar_name", "language"}
+_NOTES_INPUTS = _BRIEFING_INPUTS | {"persona_prompt"}
+
+
+def heygen_prompt(sim: dict) -> str:
+    """What the avatar is briefed with: the persona prompt plus the key facts the
+    learner reads in the Preparation Notes, so the avatar never contradicts them."""
+    facts = (sim.get("preparation_notes") or {}).get("key_facts") or []
+    if not facts:
+        return sim["persona_prompt"]
+    lines = "\n".join(f"- {fact}" for fact in facts)
+    return (
+        f"{sim['persona_prompt']}\n\nFacts the other person has been given before this conversation. "
+        f"They are true; stay consistent with them:\n{lines}"
+    )
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -117,6 +133,8 @@ class SimulationService:
         """What authors (and their AI) see: no internals, plus derived URLs."""
         hidden = {"customer_id", "preview_token", "heygen_context", "avatar_image_path", "background_image_path"}
         view = {k: v for k, v in sim.items() if k not in hidden}
+        view.setdefault("language", "en")
+        view.setdefault("preparation_notes", None)
         view["avatar_thumbnail_url"] = self.avatar_thumbnail_url(sim["avatar_id"])
         view["preview_url"] = self.preview_url(sim) if sim["status"] != "archived" else None
         view["share_url"] = self.share_url(sim) if sim["status"] == "published" else None
@@ -143,6 +161,13 @@ class SimulationService:
         if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100:
             raise ServiceError("invalid", "pass_threshold must be an integer 0-100, or null to disable pass/fail.")
         return value
+
+    @staticmethod
+    def _validate_language(value) -> str:
+        code = (value or "en").strip().lower() if isinstance(value, str) or value is None else value
+        if code not in LANGUAGES:
+            raise ServiceError("invalid", f"Unsupported language '{value}'. Use one of: {', '.join(LANGUAGES)}.")
+        return code
 
     @staticmethod
     def _set_avatar(sim: dict, avatar: dict) -> None:
@@ -203,8 +228,10 @@ class SimulationService:
         goal_hint: str = "",
         pass_threshold: int | None = None,
         simulation_name: str | None = None,
+        language: str = "en",
     ) -> dict:
         self._require_text(topic=topic, industry=industry, learner_role=learner_role)
+        language = self._validate_language(language)
         topic, industry, learner_role = topic.strip(), industry.strip(), learner_role.strip()
         if skills is not None:
             skills = self._validate_skills(skills)
@@ -220,13 +247,13 @@ class SimulationService:
 
         builder = self._builder(customer)
         if skills is None:
-            skills = builder.suggest_skills(topic, industry, learner_role)
+            skills = builder.suggest_skills(topic, industry, learner_role, language=language)
         if avatar is None:
             avatar = get_avatar(builder.suggest_avatar(topic, industry, learner_role, AVATAR_LIBRARY))
         avatar_name = (avatar_name or "").strip() or avatar["name"]
 
         briefing = builder.generate_avatar_briefing(
-            topic, industry, learner_role, skills, avatar_name, context_hint or "", goal_hint or ""
+            topic, industry, learner_role, skills, avatar_name, context_hint or "", goal_hint or "", language=language
         )
         if briefing is None:
             raise ServiceError("generation_failed", "Generating the avatar briefing failed. Please retry.")
@@ -236,7 +263,9 @@ class SimulationService:
             "customer_id": customer.id,
             "status": "draft",
             "created_at": now_iso(),
-            "simulation_name": (simulation_name or "").strip() or builder.suggest_simulation_name(topic, skills),
+            "simulation_name": (simulation_name or "").strip()
+            or builder.suggest_simulation_name(topic, skills, language=language),
+            "language": language,
             "topic": topic,
             "industry": industry,
             "learner_role": learner_role,
@@ -247,7 +276,12 @@ class SimulationService:
             "persona_prompt": briefing["persona_prompt"],
             "opening_line": briefing["opening_line"],
             "avatar_goal": briefing["avatar_goal"],
-            "learner_overview": builder.generate_learner_overview(topic, industry, learner_role, skills, avatar_name),
+            "learner_overview": builder.generate_learner_overview(
+                topic, industry, learner_role, skills, avatar_name, language=language
+            ),
+            "preparation_notes": builder.generate_preparation_notes(
+                topic, industry, learner_role, skills, avatar_name, briefing["persona_prompt"], language=language
+            ),
             "pass_fail": pass_threshold is not None,
             "pass_threshold": pass_threshold,
             "assigned_learners": [],
@@ -273,9 +307,10 @@ class SimulationService:
         builder = self._builder(customer)
         warnings: list[str] = []
         args = (sim["topic"], sim["industry"], sim["learner_role"])
+        language = sim.get("language", "en")
 
         if part == "skills":
-            sim["skills"] = builder.suggest_skills(*args)
+            sim["skills"] = builder.suggest_skills(*args, language=language)
             warnings.append("The briefing and learner overview were written for the previous skills — regenerate 'briefing' and 'overview' to match.")
         elif part == "avatar":
             old_name = sim["avatar_name"]
@@ -290,15 +325,27 @@ class SimulationService:
             if goal_hint is not None:
                 sim["goal_hint"] = goal_hint
             briefing = builder.generate_avatar_briefing(
-                *args, sim["skills"], sim["avatar_name"], sim.get("context_hint", ""), sim.get("goal_hint", "")
+                *args, sim["skills"], sim["avatar_name"], sim.get("context_hint", ""), sim.get("goal_hint", ""),
+                language=language,
             )
             if briefing is None:
                 raise ServiceError("generation_failed", "Generating the avatar briefing failed. Please retry.")
             sim.update(briefing)
+            if sim.get("preparation_notes"):
+                warnings.append("The preparation notes were written for the previous briefing — regenerate 'preparation_notes' so the key facts match.")
         elif part == "overview":
-            sim["learner_overview"] = builder.generate_learner_overview(*args, sim["skills"], sim["avatar_name"])
+            sim["learner_overview"] = builder.generate_learner_overview(
+                *args, sim["skills"], sim["avatar_name"], language=language
+            )
+        elif part == "preparation_notes":
+            notes = builder.generate_preparation_notes(
+                *args, sim["skills"], sim["avatar_name"], sim["persona_prompt"], language=language
+            )
+            if notes is None:
+                raise ServiceError("generation_failed", "Generating the preparation notes failed. Please retry.")
+            sim["preparation_notes"] = notes
         elif part == "name":
-            sim["simulation_name"] = builder.suggest_simulation_name(sim["topic"], sim["skills"])
+            sim["simulation_name"] = builder.suggest_simulation_name(sim["topic"], sim["skills"], language=language)
 
         self._save(sim)
         return {"simulation": self.public_view(sim), "warnings": warnings}
@@ -321,6 +368,13 @@ class SimulationService:
         warnings: list[str] = []
         if "skills" in changes:
             changes["skills"] = self._validate_skills(changes["skills"])
+        if "language" in changes:
+            changes["language"] = self._validate_language(changes["language"])
+        if "preparation_notes" in changes:
+            try:
+                changes["preparation_notes"] = normalize_preparation_notes(changes["preparation_notes"])
+            except ValueError as e:
+                raise ServiceError("invalid", f"{e}. preparation_notes needs title, role, situation, objectives and key_facts.") from None
         if "pass_threshold" in changes:
             sim["pass_threshold"] = self._validate_threshold(changes.pop("pass_threshold"))
             sim["pass_fail"] = sim["pass_threshold"] is not None
@@ -344,7 +398,7 @@ class SimulationService:
             if background["id"] != "none" and avatar and not avatar["green_screen"]:
                 warnings.append(f"{avatar['name']} has a scene baked into their video, so this background won't be visible.")
 
-        changed_inputs = {k for k, v in changes.items() if sim.get(k) != v}
+        changed_inputs = {k for k, v in changes.items() if sim.get(k, "en" if k == "language" else None) != v}
         sim.update({k: v.strip() if isinstance(v, str) else v for k, v in changes.items()})
 
         if changed_inputs & _BRIEFING_INPUTS and "persona_prompt" not in changes:
@@ -354,6 +408,13 @@ class SimulationService:
             )
         if changed_inputs & _OVERVIEW_INPUTS and "learner_overview" not in changes:
             warnings.append("The learner overview may be out of date — regenerate(part='overview') to refresh it.")
+        if changed_inputs & _NOTES_INPUTS and "preparation_notes" not in changes and sim.get("preparation_notes"):
+            warnings.append("The preparation notes may be out of date — regenerate(part='preparation_notes') to refresh them.")
+        if "language" in changed_inputs:
+            for key in ("simulation_name", "skills"):
+                if key not in changes:
+                    part = "name" if key == "simulation_name" else "skills"
+                    warnings.append(f"{key} is still in the previous language — update it or regenerate(part='{part}').")
 
         self._save(sim)
         return {"simulation": self.public_view(sim), "warnings": warnings}
@@ -492,7 +553,7 @@ class SimulationService:
         cached = sim.get("heygen_context") or {}
         if cached.get("hash") == digest and cached.get("id"):
             return cached["id"]
-        context_id = client.create_context(name=context_name(sim), prompt=sim["persona_prompt"], opening_text=sim["opening_line"])
+        context_id = client.create_context(name=context_name(sim), prompt=heygen_prompt(sim), opening_text=sim["opening_line"])
         # Re-read before writing so we don't clobber an author edit made meanwhile.
         fresh = self.store.load_simulation(sim["id"]) or sim
         if context_hash(fresh) == digest:

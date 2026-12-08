@@ -39,7 +39,8 @@ def now_iso() -> str:
 
 def context_hash(sim: dict) -> str:
     """Hash of everything that goes into the HeyGen context."""
-    payload = json.dumps([sim.get("persona_prompt"), sim.get("opening_line")], ensure_ascii=False)
+    facts = (sim.get("preparation_notes") or {}).get("key_facts")
+    payload = json.dumps([sim.get("persona_prompt"), sim.get("opening_line"), facts], ensure_ascii=False)
     return hashlib.sha256(payload.encode()).hexdigest()[:12]
 
 
