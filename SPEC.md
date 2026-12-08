@@ -45,8 +45,9 @@ working HeyGen simulation" — internal first, then with real customers.
 | Hosting | Laptop + tunnel, then a single EC2 box |
 | Auth | Secret customer key in the connector URL (`/mcp/<key>`); REST uses `Authorization: Bearer <key>` |
 | Limits | Per-customer daily caps on preview sessions and generation calls (config) |
-| Language | English only |
-| HeyGen context | Cached per sim by hash of (persona_prompt, opening_line) so edits always reach the avatar |
+| Language | Per simulation (`language`, ISO code from HeyGen `GET /v1/languages`, default `en`). Avatar speaks only that language (HeyGen session `language` + a line in the persona prompt; default avatar voice kept). Opening line, learner overview, name, generated skills, preparation notes and scoring feedback are generated in it; `persona_prompt` and `avatar_goal` stay English for the author. Learner app UI chrome stays English |
+| Preparation notes | Same shape and limits as Simulate's `PreparationNotes` (PLAT-16601 / PLAT-17341): title (120), role (256), situation (512), objectives and key facts (lists, at least one, 256 each). Generated from the persona prompt; shown beside the avatar for the whole conversation in place of the old live coaching tips; "Preparation Notes are not available for this simulation." when missing. Key facts are appended to the HeyGen context so the avatar stays consistent with them |
+| HeyGen context | Cached per sim by hash of (persona_prompt, opening_line, key facts) so edits always reach the avatar |
 
 ## Tools (MCP and REST)
 
@@ -54,8 +55,8 @@ working HeyGen simulation" — internal first, then with real customers.
 |---|---|
 | `list_avatars(industry?)` | JSON + thumbnail images + gallery URL |
 | `list_backgrounds()` | JSON + thumbnails; only visible on green-screen avatars |
-| `generate_simulation(topic, industry, learner_role, …overrides)` | Full draft; counts 1 generation call |
-| `regenerate(simulation_id, part, context_hint?, goal_hint?)` | part ∈ skills, avatar, briefing, overview, name |
+| `generate_simulation(topic, industry, learner_role, language?, …overrides)` | Full draft; counts 1 generation call |
+| `regenerate(simulation_id, part, context_hint?, goal_hint?)` | part ∈ skills, avatar, briefing, overview, name, preparation_notes |
 | `update_simulation(simulation_id, …fields)` | Direct edits; returns warnings when other parts go stale |
 | `get_simulation(simulation_id)` | |
 | `list_simulations(include_archived?)` | |
@@ -89,5 +90,5 @@ feedback, moments), passed, simulation_snapshot`.
 
 ## Out of scope
 
-Versioning, real LMS/learner assignment, multilingual, OAuth, MCP Apps in-chat
+Versioning, real LMS/learner assignment, translated learner-app UI, OAuth, MCP Apps in-chat
 picker (stretch), production DB.

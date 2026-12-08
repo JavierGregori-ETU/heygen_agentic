@@ -212,7 +212,8 @@ def test_heygen_context_is_reused_until_persona_changes(service, draft):
     service.update_simulation(ACME, draft["id"], {"persona_prompt": "You are a much angrier Katya."})
     sim = service.store.load_simulation(draft["id"])
     assert service.ensure_heygen_context(sim, heygen) == "ctx-2"  # edit reaches the avatar
-    assert heygen.created[-1][1] == "You are a much angrier Katya."
+    assert heygen.created[-1][1].startswith("You are a much angrier Katya.")
+    assert "Room 214 was double-booked" in heygen.created[-1][1]  # key facts reach the avatar
     assert context_hash(sim) in heygen.created[-1][0]
 
 
@@ -240,3 +241,145 @@ def test_results_aggregate_and_exclude_test_runs(service, draft):
     assert service.get_results(ACME, draft["id"], include_test_runs=True)["attempts_count"] == 3
     assert service.get_results(ACME, draft["id"], include_transcripts=True)["attempts"][0]["transcript"]
     assert service.list_simulations(ACME)["simulations"][0]["attempts"] == 2
+
+
+# ── language ────────────────────────────────────────────────────────────────
+
+def test_generate_defaults_to_english(draft):
+    assert draft["language"] == "en"
+    assert set(FakeBuilder.languages) == {"en"}
+
+
+def test_generate_in_japanese_passes_language_to_every_generation(service):
+    sim = service.generate_simulation(ACME, topic="t", industry="B2B sales", learner_role="VP of Sales", language="JA")
+    assert sim["language"] == "ja"
+    assert FakeBuilder.languages and set(FakeBuilder.languages) == {"ja"}
+
+
+def test_generate_rejects_unsupported_language(service):
+    with pytest.raises(ServiceError) as e:
+        service.generate_simulation(ACME, topic="t", industry="x", learner_role="y", language="klingon")
+    assert e.value.code == "invalid" and "language" in e.value.message
+    assert FakeBuilder.calls == []
+
+
+def test_regenerate_uses_the_simulation_language(service):
+    sim = service.generate_simulation(ACME, topic="t", industry="x", learner_role="y", language="ja")
+    FakeBuilder.languages = []
+    service.regenerate(ACME, sim["id"], "briefing")
+    assert FakeBuilder.languages == ["ja"]
+
+
+def test_changing_language_warns_about_stale_content(service, draft):
+    out = service.update_simulation(ACME, draft["id"], {"language": "ja"})
+    assert out["simulation"]["language"] == "ja"
+    text = " ".join(out["warnings"])
+    for part in ("briefing", "overview", "name", "skills"):
+        assert part in text
+
+
+def test_old_simulations_without_language_read_as_english(service, draft):
+    stored = service.store.load_simulation(draft["id"])
+    stored.pop("language")
+    service.store.save_simulation(stored)
+    assert service.get_simulation(ACME, draft["id"])["language"] == "en"
+    out = service.update_simulation(ACME, draft["id"], {"language": "en"})
+    assert out["warnings"] == []
+
+
+def test_language_prompt_helpers():
+    from simulation_builder import _write_in, speak_rule
+
+    assert speak_rule("en") == "" and _write_in("en", "x") == ""
+    assert "only Japanese" in speak_rule("ja")
+    assert "in Japanese" in _write_in("ja", "the name")
+
+
+# ── preparation notes ───────────────────────────────────────────────────────
+
+NOTES = {
+    "title": "Territory change with Shawn",
+    "role": "VP of Sales",
+    "situation": "Shawn's territory was reassigned last week.",
+    "objectives": ["Hear Shawn out", "Explain the decision"],
+    "key_facts": ["Pipeline fell from $2.1M to $0.9M"],
+}
+
+
+def test_generate_includes_preparation_notes(draft):
+    notes = draft["preparation_notes"]
+    assert notes["title"] == "Conversation with Katya"
+    assert notes["objectives"] and notes["key_facts"]
+
+
+def test_generate_keeps_going_when_notes_fail(service):
+    FakeBuilder.fail_notes = True
+    sim = service.generate_simulation(ACME, topic="t", industry="x", learner_role="y")
+    assert sim["preparation_notes"] is None
+
+
+def test_regenerate_preparation_notes(service, draft):
+    service.update_simulation(ACME, draft["id"], {"preparation_notes": NOTES})
+    out = service.regenerate(ACME, draft["id"], "preparation_notes")
+    assert out["simulation"]["preparation_notes"]["title"] == "Conversation with Katya"
+
+
+def test_regenerate_notes_failure_is_reported(service, draft):
+    FakeBuilder.fail_notes = True
+    with pytest.raises(ServiceError) as e:
+        service.regenerate(ACME, draft["id"], "preparation_notes")
+    assert e.value.code == "generation_failed"
+
+
+def test_update_preparation_notes_replaces_them(service, draft):
+    out = service.update_simulation(ACME, draft["id"], {"preparation_notes": NOTES})
+    assert out["simulation"]["preparation_notes"] == NOTES
+    assert out["warnings"] == []
+
+
+@pytest.mark.parametrize(
+    "bad, message",
+    [
+        ({**NOTES, "title": " "}, "title"),
+        ({**NOTES, "title": "x" * 121}, "title"),
+        ({**NOTES, "situation": "x" * 513}, "situation"),
+        ({**NOTES, "objectives": []}, "objectives"),
+        ({k: v for k, v in NOTES.items() if k != "key_facts"}, "key_facts"),
+        ({**NOTES, "key_facts": ["ok", ""]}, "key_facts"),
+        ({**NOTES, "key_facts": ["x" * 257]}, "key_facts"),
+    ],
+)
+def test_update_rejects_invalid_preparation_notes(service, draft, bad, message):
+    with pytest.raises(ServiceError) as e:
+        service.update_simulation(ACME, draft["id"], {"preparation_notes": bad})
+    assert e.value.code == "invalid" and message in e.value.message
+
+
+def test_changing_the_briefing_warns_notes_are_stale(service, draft):
+    out = service.update_simulation(ACME, draft["id"], {"persona_prompt": "You are Katya, furious."})
+    assert any("preparation notes" in w for w in out["warnings"])
+    out = service.regenerate(ACME, draft["id"], "briefing")
+    assert any("preparation_notes" in w for w in out["warnings"])
+
+
+def test_avatar_is_told_the_key_facts(service, draft):
+    from service import heygen_prompt
+
+    service.update_simulation(ACME, draft["id"], {"preparation_notes": NOTES})
+    sim = service.store.load_simulation(draft["id"])
+    prompt = heygen_prompt(sim)
+    assert prompt.startswith(sim["persona_prompt"]) and "Pipeline fell from $2.1M to $0.9M" in prompt
+
+
+def test_new_key_facts_give_the_avatar_a_new_context(service, draft):
+    sim = service.store.load_simulation(draft["id"])
+    before = context_hash(sim)
+    service.update_simulation(ACME, draft["id"], {"preparation_notes": NOTES})
+    assert context_hash(service.store.load_simulation(draft["id"])) != before
+
+
+def test_old_simulations_without_notes_read_as_none(service, draft):
+    stored = service.store.load_simulation(draft["id"])
+    stored.pop("preparation_notes")
+    service.store.save_simulation(stored)
+    assert service.get_simulation(ACME, draft["id"])["preparation_notes"] is None

@@ -8,9 +8,9 @@
   },
   "plugins": [
     {
-      "name": "skillwell-live-simulations",
-      "source": "./plugin/skillwell-live-simulations",
-      "description": "Author Skillwell live (AI avatar) roleplay simulations from Claude."
+      "name": "skillwell-conversational-simulations",
+      "source": "./plugin/skillwell-conversational-simulations",
+      "description": "Author Skillwell Conversational Simulations (AI avatar roleplays) from Claude."
     }
   ]
 }

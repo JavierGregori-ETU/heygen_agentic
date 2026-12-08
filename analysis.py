@@ -1,7 +1,14 @@
 import boto3
 import json
 
+from catalog import language_name
 from config import get_settings
+
+
+def _reply_in(language: str, what: str) -> str:
+    if (language or "en") == "en":
+        return ""
+    return f"\nThe conversation is in {language_name(language)}. Write {what} in {language_name(language)}."
 
 
 class BedrockAnalyzer:
@@ -13,7 +20,7 @@ class BedrockAnalyzer:
             print(f"Bedrock Init Error: {e}")
             self.client = None
 
-    def analyze_performance(self, transcript, skills=None, persona_name="the character", situation=""):
+    def analyze_performance(self, transcript, skills=None, persona_name="the character", situation="", language="en"):
         skills = skills or ["Empathy", "Clarity", "Actionable"]
 
         if not self.client:
@@ -64,6 +71,7 @@ Return ONLY a JSON object with exactly these keys:
       "skill"  — which one of {skill_keys} this moment relates to
       "rating" — one of "good", "average", "poor"
       "remark" — one short, specific sentence of coaching feedback about that moment
+Keep the "skills" keys and each moment's "skill" exactly as listed above.{_reply_in(language, '"feedback" and every "remark"')}
 """
 
         body = json.dumps(
@@ -98,69 +106,3 @@ Return ONLY a JSON object with exactly these keys:
                 "skills": {},
                 "moments": [],
             }
-
-    def get_coaching_tip(self, transcript: str, persona_name: str = "the character", skills=None) -> dict:
-        """
-        Cheap, real-time coaching nudge based on the transcript so far.
-
-        Returns {"tip": ..., "rating": "good"|"neutral"|"poor"}. tip is ""
-        if there isn't enough conversation yet to say anything useful —
-        rating then defaults to "neutral" and the caller should skip
-        rendering rather than show an empty tip.
-        """
-        skills = skills or []
-        if not self.client:
-            return {
-                "tip": f"Demo mode: acknowledge {persona_name}'s frustration first.",
-                "rating": "neutral",
-            }
-
-        if not transcript or transcript.count("\n") < 1:
-            return {"tip": "", "rating": "neutral"}
-
-        skills_line = f" focusing on {', '.join(skills)}" if skills else ""
-        prompt = f"""
-You are a real-time coach watching a live soft-skills roleplay in progress{skills_line}.
-The trainee (You) is speaking with {persona_name}.
-
-Transcript so far:
-\"\"\"{transcript}\"\"\"
-
-Give ONE short, actionable coaching tip — a single sentence, no more than ~15 words —
-for what the trainee should focus on or say next. Be direct and specific.
-Also rate how well the trainee is handling the conversation so far.
-
-Return ONLY a JSON object with exactly these keys:
-  "tip"    — the one-sentence coaching tip
-  "rating" — one of "good", "neutral", "poor"
-"""
-
-        body = json.dumps(
-            {
-                "anthropic_version": "bedrock-2023-05-31",
-                "max_tokens": 100,
-                "temperature": 0.5,
-                "messages": [{"role": "user", "content": prompt}],
-            }
-        )
-
-        try:
-            response = self.client.invoke_model(
-                modelId="global.anthropic.claude-haiku-4-5-20251001-v1:0",
-                accept="application/json",
-                contentType="application/json",
-                body=body,
-            )
-            body_text = json.loads(response["body"].read())
-            completion = body_text.get("content", [{}])[0].get("text", "")
-
-            start = completion.find("{")
-            end = completion.rfind("}") + 1
-            data = json.loads(completion[start:end])
-            rating = str(data.get("rating", "neutral")).lower()
-            if rating not in ("good", "neutral", "poor"):
-                rating = "neutral"
-            return {"tip": str(data.get("tip", "")).strip(), "rating": rating}
-        except Exception as e:
-            print(f"Error getting coaching tip: {e}")
-            return {"tip": "", "rating": "neutral"}

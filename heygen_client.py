@@ -66,13 +66,15 @@ class LiveAvatarClient:
         self._raise(resp)
         return resp.json()["data"]["id"]
 
-    def create_session_token(self, context_id: str, avatar_id: str | None = None) -> dict:
+    def create_session_token(self, context_id: str, avatar_id: str | None = None, language: str = "en") -> dict:
         """
         POST /v1/sessions/token
         Returns {session_id, session_token}.
         session_token is passed directly to the JS SDK (LiveAvatarSession).
         session_id is stored in Python to fetch the transcript later.
         avatar_id defaults to the one configured in secrets if not given.
+        language is an ISO code from catalog.LANGUAGES; the avatar's default
+        voice is kept (HeyGen's preset voices are multilingual).
         """
         resp = requests.post(
             f"{self.BASE_URL}/v1/sessions/token",
@@ -81,7 +83,7 @@ class LiveAvatarClient:
                 "avatar_id": avatar_id or self.avatar_id,
                 "avatar_persona": {
                     "context_id": context_id,
-                    "language": "en",
+                    "language": language or "en",
                 },
                 "interactivity_type": "CONVERSATIONAL",
                 "max_session_duration": 120,
@@ -149,26 +151,3 @@ class LiveAvatarClient:
 
         print("Transcript not yet available after waiting.")
         return None
-
-    def peek_transcript(self, session_id: str, persona_name="Avatar") -> str | None:
-        """
-        Single non-blocking GET of the current transcript, regardless of
-        whether the session is still active. Used to poll for coaching tips
-        while the conversation is in progress.
-
-        Returns "" if the call succeeded but no utterances exist yet,
-        or None if the request itself failed (caller should keep showing
-        the last known result rather than treating this as "no transcript").
-        """
-        try:
-            resp = requests.get(
-                f"{self.BASE_URL}/v1/sessions/{session_id}/transcript",
-                headers={"X-API-KEY": self.api_key},
-                timeout=5,
-            )
-            resp.raise_for_status()
-            data = resp.json()["data"]
-            return self._format_transcript(data.get("transcript_data", []), persona_name)
-        except Exception as e:
-            print(f"Error peeking transcript: {e}")
-            return None
