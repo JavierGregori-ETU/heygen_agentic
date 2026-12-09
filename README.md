@@ -47,12 +47,47 @@ key = "k_..."                                  # python -c "import secrets;print
 ## Connect an AI assistant
 
 Each customer's connector URL is `<public_api_url>/mcp/<key>`. claude.ai and ChatGPT need
-public **https** URLs, so for laptop demos use two tunnels and put them in `[server]`:
+public **https** URLs, and so does the learner app (browsers only allow the microphone over https).
+For laptop demos, use an ngrok tunnel. Its free static domain stays the same across restarts, so
+connector URLs keep working.
+
+The free plan has one domain, so a local Caddy proxy (`tunnel/Caddyfile`) puts both apps behind one port:
+`/learn` goes to the learner app and everything else to the API server.
+
+One-time setup:
 
 ```bash
-cloudflared tunnel --url http://localhost:8000   # → public_api_url
-cloudflared tunnel --url http://localhost:8501   # → learner_app_url (https also needed for the mic)
+brew install ngrok caddy
+ngrok config add-authtoken <token>          # from dashboard.ngrok.com
 ```
+
+Find your static domain under Domains in the ngrok dashboard (one per account, e.g. `<name>.ngrok-free.app`),
+and put it in `[server]`:
+
+```toml
+[server]
+public_api_url = "https://<your-domain>"
+learner_app_url = "https://<your-domain>/learn"
+```
+
+Then run four processes (each in its own terminal):
+
+```bash
+uvicorn server:app --port 8000
+streamlit run app.py --server.port 8501 --server.baseUrlPath learn \
+  --server.enableCORS=false --server.enableXsrfProtection=false
+caddy run --config tunnel/Caddyfile         # listens on :8080; LEARNER_APP_PORT=… if the app isn't on 8501
+ngrok http 8080 --url https://<your-domain>
+```
+
+Free-plan limits to know about:
+
+- The first time a browser opens the learner app or the gallery, ngrok shows a warning page; the learner
+  clicks Visit, and that browser won't see it again for 7 days. MCP clients and REST calls never see it.
+- 1 GB of traffic and 20,000 requests a month. The avatar's video comes from HeyGen directly, not
+  through the tunnel.
+- A paid ngrok plan removes the warning page and allows your own domain. Production replaces the tunnel
+  altogether (see "Production deployment").
 
 Restart both processes after changing `secrets.toml`.
 
