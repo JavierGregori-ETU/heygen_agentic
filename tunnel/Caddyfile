@@ -1,0 +1,18 @@
+# Puts the API server and the learner app behind one local port, so a single
+# ngrok tunnel (one free static domain) can serve both. See README, "Connect an AI assistant".
+#   /learn...  -> Streamlit learner app (run with --server.baseUrlPath learn)
+#                 on port 8501, or LEARNER_APP_PORT if set
+#   everything else (/mcp, /api, /gallery, /thumbs, /docs) -> API server
+{
+	auto_https off
+	admin off
+}
+
+:8080 {
+	handle /learn* {
+		reverse_proxy localhost:{$LEARNER_APP_PORT:8501}
+	}
+	handle {
+		reverse_proxy localhost:8000
+	}
+}
