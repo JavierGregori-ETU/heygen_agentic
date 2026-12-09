@@ -1,6 +1,6 @@
 {
   "name": "skillwell-conversational-simulations",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Create, preview, publish and review Skillwell Conversational Simulations: roleplays where learners practise a conversation by voice with an AI avatar and get scored feedback. Connects to the Skillwell Conversational Simulations MCP server with your personal connector URL.",
   "author": {
     "name": "Skillwell"
